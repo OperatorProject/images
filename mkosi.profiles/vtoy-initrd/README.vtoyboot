@@ -1,0 +1,16 @@
+These binaries are vendored from the vtoyboot project, release v1.0.36:
+
+    https://github.com/ventoy/vtoyboot/releases/tag/v1.0.36
+
+  vtoydump   <- tools/vtoydump64   (reads Ventoy's runtime data, emits a
+                                    device-mapper table for the vDisk file)
+  vtoypartx  <- tools/vtoypartx64  (reads the vDisk partition table)
+
+They are used by usr/lib/operator/vtoyboot-bridge to materialise a Ventoy
+vDisk as /dev/mapper/ventoy (and /dev/mapper/ventoyN) in the initrd.
+
+vtoyboot is licensed under the GNU General Public License v3.0, which is
+compatible with Operator's GPL-3.0-or-later.
+
+TODO: replace these blobs with a build-time fetch or an RPM so the source is
+tracked alongside the binaries (see the TODO file).

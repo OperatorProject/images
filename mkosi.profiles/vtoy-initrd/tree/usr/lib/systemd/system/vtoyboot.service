@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Materialises a Ventoy vDisk as device-mapper devices in the initrd so that
+# the vtoy profile's systemd.verity_usr_data= / systemd.verity_usr_hash= kernel
+# command line parameters have something to point at.
+#
+# See /usr/lib/operator/vtoyboot-bridge for details.
+
+[Unit]
+Description=Ventoy vDisk bootstrap
+Documentation=https://www.ventoy.net/en/plugin_vtoyboot.html
+DefaultDependencies=no
+ConditionPathExists=/usr/bin/vtoydump
+After=systemd-udevd.service systemd-modules-load.service systemd-tmpfiles-setup-dev.service
+Before=veritysetup.target initrd-usr-fs.target initrd-root-fs.target sysroot-usr.mount
+Conflicts=shutdown.target
+Before=shutdown.target initrd-switch-root.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/operator/vtoyboot-bridge
+# Never block boot on the bridge; the profile's kernel command line will fail
+# loudly (and drop to emergency) if the devices really are missing.
+SuccessExitStatus=0 1
+
+[Install]
+WantedBy=sysinit.target

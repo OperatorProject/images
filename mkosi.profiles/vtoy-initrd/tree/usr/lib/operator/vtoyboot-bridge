@@ -1,0 +1,108 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Ventoy vDisk bootstrap for Operator live images.
+#
+# When a live image is booted from a Ventoy vDisk (the raw image stored as a
+# file on a Ventoy USB stick), the bootloader can see the image as a disk but
+# the Linux kernel cannot: Ventoy's virtual disk only exists at the firmware
+# level. Operator's initrd finds /usr through GPT discovery, which therefore
+# fails.
+#
+# Ventoy stashes the vdisk file's on-disk location in an EFI variable
+# (VentoyOsParam) or in low memory. We use vtoydump (from the vtoyboot
+# project, https://www.ventoy.net/en/plugin_vtoyboot.html) to turn those
+# extents into device-mapper devices:
+#
+#   /dev/mapper/ventoy    -> the whole raw image, GPT intact
+#   /dev/mapper/ventoyN   -> partition N of the image
+#
+# The kernel command line built by the `vtoy` profile points
+# systemd.verity_usr_data= at /dev/mapper/ventoy4 and
+# systemd.verity_usr_hash= at /dev/mapper/ventoy3, so systemd assembles the
+# verified /usr from those devices.
+#
+# This script is best-effort and always exits 0 so that a non-Ventoy boot is
+# never broken by its presence.
+
+set -u
+
+log() {
+    # /dev/kmsg is the only thing useful before the root filesystem is up.
+    { echo "vtoyboot: $*" > /dev/kmsg; } 2>/dev/null || true
+    echo "vtoyboot: $*" >&2
+}
+
+# Only run for images built with the vtoy profile.
+if ! grep -q 'operator\.vtoy' /proc/cmdline; then
+    exit 0
+fi
+
+if ! command -v vtoydump >/dev/null 2>&1; then
+    log "vtoydump not found in initrd"
+    exit 0
+fi
+
+# vtoydump reads EFI variables under UEFI; make sure efivarfs is mounted.
+if [ -d /sys/firmware/efi ] && ! grep -q efivar /proc/mounts; then
+    [ -d /sys/firmware/efi/efivars ] && \
+        mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
+fi
+
+if ! vtoydump -c >/dev/null 2>&1; then
+    log "no Ventoy runtime data; not a Ventoy boot"
+    exit 0
+fi
+
+modprobe dm_mod 2>/dev/null || true
+[ -e /dev/mapper/control ] || mknod /dev/mapper/control c 10 236 2>/dev/null || true
+command -v multipath >/dev/null 2>&1 && multipath -F >/dev/null 2>&1 || true
+
+if dmsetup ls 2>/dev/null | grep -q '^ventoy'; then
+    log "ventoy device already present"
+    udevadm settle
+    exit 0
+fi
+
+TAB=/run/vtoy_table
+if ! vtoydump -L > "$TAB" 2>/tmp/vtoy.err; then
+    log "vtoydump -L failed"
+    cat /tmp/vtoy.err >&2 2>/dev/null || true
+    exit 0
+fi
+
+if ! dmsetup create ventoy "$TAB"; then
+    sleep 2
+    command -v multipath >/dev/null 2>&1 && multipath -F >/dev/null 2>&1 || true
+    if ! dmsetup create ventoy "$TAB"; then
+        log "failed to create /dev/mapper/ventoy"
+        exit 0
+    fi
+fi
+
+DEVDM=/dev/mapper/ventoy
+for _ in $(seq 1 25); do
+    [ -e "$DEVDM" ] && break
+    sleep 0.2
+done
+if [ ! -e "$DEVDM" ]; then
+    log "ventoy device did not appear"
+    exit 0
+fi
+
+PARTTAB=/run/vtoy_part_table
+vtoypartx "$DEVDM" -o NR -r -g 2>/dev/null | while read -r id; do
+    [ -n "$id" ] || continue
+    read -r start sect < <(vtoypartx "$DEVDM" -n "$id" -o START,SECTORS -r -g 2>/dev/null)
+    if [ -z "${start:-}" ] || [ -z "${sect:-}" ]; then
+        log "could not read geometry for partition $id"
+        continue
+    fi
+    echo "0 $sect linear $DEVDM $start" > "$PARTTAB"
+    dmsetup create "ventoy$id" "$PARTTAB" || log "failed to map ventoy$id"
+done
+
+rm -f "$TAB" "$PARTTAB"
+udevadm settle
+log "ventoy vdisk devices are ready"
+exit 0

@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Build the Operator live installer image for Ventoy vDisk boot.
+#
+# This is a variant of scripts/build-live whose initrd materialises the vdisk
+# as device-mapper devices at boot (see mkosi.profiles/vtoy-initrd/tree) so the
+# verified /usr can be mounted from a raw image stored as a file on a Ventoy
+# USB stick. It produces mkosi.output/Operator-Vtoy_<version>_<arch>.raw, which
+# must be renamed with a `.vtoy` suffix when copied to Ventoy (Ventoy requires
+# the suffix):
+#
+#     Operator-Vtoy_<version>_<arch>.raw  ->  Operator-Vtoy_<version>_<arch>.raw.vtoy
+#
+# The image only boots under Ventoy's Linux vDisk plugin; for a normal USB/VM
+# boot use `scripts/build-live` instead. See docs/live-install.md.
+#
+# Two-stage build, mirroring scripts/build-live:
+#   1. Build the production image (profiles from mkosi.local.conf).
+#   2. Stage its .raw as the payload and build the live+vtoy image.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+scripts/setup
+
+echo "==> Stage 1: building production image"
+scripts/build
+
+echo "==> Locating production image"
+PROD_RAW=$(find mkosi.output -maxdepth 1 -name 'Operator_*_x86-64.raw' -type f | sort | tail -n1 || true)
+if [ -z "$PROD_RAW" ]; then
+    echo "Error: no production image found in mkosi.output/ (run scripts/build first)." >&2
+    exit 1
+fi
+echo "  => payload: $PROD_RAW"
+
+if sfdisk -l "$PROD_RAW" 2>/dev/null | grep -qE "Linux (root|swap)|Linux home"; then
+    echo "Error: $PROD_RAW contains root/swap/home partitions — it is a used/" >&2
+    echo "grown image (e.g. it was booted in a VM), not a pristine build." >&2
+    echo "Rebuild it with: scripts/build" >&2
+    exit 1
+fi
+echo "  => payload is pristine (ESP + /usr + verity only)"
+
+PAYLOAD="mkosi.profiles/live/mkosi.extra/usr/install/operator.raw"
+mkdir -p "$(dirname "$PAYLOAD")"
+cp -f "$PROD_RAW" "$PAYLOAD"
+( cd "$(dirname "$PAYLOAD")" && sha256sum "$(basename "$PAYLOAD")" > "$(basename "$PAYLOAD").sha256" )
+echo "  => staged payload: $PAYLOAD ($(du -h "$PAYLOAD" | cut -f1))"
+
+echo "==> Stage 2: building live+vtoy image"
+uv run mkosi -B -f --profile= --profile=live --profile=vtoy "$@"
+
+echo
+echo "Ventoy image: mkosi.output/Operator-Vtoy_*.raw"
+echo "Rename it with a .vtoy suffix before copying it to the Ventoy data partition:"
+echo "    cp mkosi.output/Operator-Vtoy_*.raw /path/to/ventoy/Operator-Vtoy.raw.vtoy"
+echo
+echo "NOTE: this build left the mkosi build history pointing at the vtoy profile."
+echo "Run scripts/build (or scripts/build-live) to restore another profile."
