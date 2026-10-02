@@ -17,6 +17,11 @@ todo:
   consider a single-pass live image that shares the production /usr via
   CopyBlocks instead of baking a full .raw payload (smaller live image)
 • live: add a GUI installer (GTK) alongside the terminal operator-install
+• live: Ventoy vDisk support is wired (vtoy profile + initrd bridge, see
+  docs/live-install.md) but Ventoy's own vDisk loader rejects the UKI image
+  before Operator runs; likely needs a grub/separate-kernel boot path in the
+  vdisk, or an El Torito hybrid ISO (needs systemd-repart >= 261, currently
+  259 in the F44 tools tree)
 • live: verify installed first boot on real hardware (a real TPM unseal
   with no recovery-key prompt; swtpm now exercises pcrlock end-to-end in the
   VM, but real firmware/TPM quirks still need metal)

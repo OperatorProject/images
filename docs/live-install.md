@@ -63,6 +63,30 @@ The live image is a distinct artifact (`Operator-Live_*.raw`).
 5. Remove the USB. The disk boots normally through systemd-boot into the
    first-boot wizard — a stock Operator install with no live content.
 
+## Ventoy vDisk (experimental, does not boot yet)
+
+Ventoy's Linux vDisk plugin can boot a raw disk image stored as a file on a
+Ventoy USB stick (`*.raw.vtoy`). A dedicated `vtoy` profile exists for this:
+`scripts/build-vtoy` produces `Operator-Vtoy_*.raw`, to be copied to Ventoy
+with a `.vtoy` suffix.
+
+The catch is that Ventoy's virtual disk only exists at the firmware level:
+once the kernel boots it cannot see the image, so Operator's usual GPT-based
+`/usr` discovery cannot work. The `vtoy` profile therefore points `/usr` at
+`/dev/mapper/ventoy*` and ships a small initrd bridge (in
+`mkosi.profiles/vtoy-initrd/`) that reads Ventoy's runtime data and stashes
+`/dev/mapper/ventoy` (the whole vdisk) and `/dev/mapper/ventoyN` (its
+partitions) via device-mapper, mirroring how `vtoyboot` boots ordinary
+distros. It is a no-op unless the `operator.vtoy` command line marker is set,
+so other images are unaffected.
+
+**Status:** the image builds and the bridge is present, but Ventoy's own
+vDisk loader rejects the image before Operator runs ("cannot load image / you
+need to load the kernel first"). This is believed to be because Ventoy's
+vDisk path expects a grub + separate kernel/initrd distro, not a UKI built
+around `systemd-boot`. For a first live-boot test, use a dedicated USB
+(`scripts/build-live` + `scripts/burn`) instead.
+
 ## Testing in a VM
 
 `scripts/install-test` boots the live image in a two-disk VM:
